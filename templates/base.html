@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Yarn Database Viewer{% endblock %}</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        :root {
+            --bg-gradient-1: #667eea;
+            --bg-gradient-2: #764ba2;
+            --bg-primary: white;
+            --bg-secondary: #f8f9fa;
+            --text-primary: #333;
+            --text-secondary: #999;
+            --border-color: #ddd;
+            --table-hover: #f5f5f5;
+            --shadow: rgba(0, 0, 0, 0.2);
+        }
+        
+        html.dark-mode {
+            --bg-gradient-1: #1a1a2e;
+            --bg-gradient-2: #16213e;
+            --bg-primary: #0f3460;
+            --bg-secondary: #1a1a2e;
+            --text-primary: #e0e0e0;
+            --text-secondary: #999;
+            --border-color: #333;
+            --table-hover: #16213e;
+            --shadow: rgba(0, 0, 0, 0.5);
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, var(--bg-gradient-1) 0%, var(--bg-gradient-2) 100%);
+            min-height: 100vh;
+            transition: background 0.3s ease;
+            color: var(--text-primary);
+        }
+        
+        nav {
+            background: var(--bg-gradient-1);
+            padding: 0;
+            box-shadow: 0 2px 10px var(--shadow);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        
+        .navbar {
+            max-width: 100%;
+            margin: 0 auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 30px;
+        }
+        
+        .nav-title {
+            font-size: 24px;
+            font-weight: 700;
+            color: white;
+            padding: 20px 0;
+        }
+        
+        .nav-links {
+            display: flex;
+            gap: 0;
+            list-style: none;
+        }
+        
+        .nav-links a {
+            color: white;
+            text-decoration: none;
+            padding: 20px 20px;
+            transition: background 0.3s ease;
+            display: block;
+            font-weight: 500;
+        }
+        
+        .nav-links a:hover {
+            background: rgba(255, 255, 255, 0.1);
+        }
+        
+        .nav-links a.active {
+            background: rgba(255, 255, 255, 0.25);
+            border-bottom: 3px solid white;
+        }
+        
+        .theme-toggle {
+            background: none;
+            border: none;
+            cursor: pointer;
+            font-size: 24px;
+            color: white;
+            transition: transform 0.3s ease;
+            padding: 20px;
+        }
+        
+        .theme-toggle:hover {
+            transform: scale(1.2);
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 30px auto;
+            background: var(--bg-primary);
+            border-radius: 10px;
+            box-shadow: 0 10px 40px var(--shadow);
+            padding: 40px;
+            transition: background 0.3s ease, color 0.3s ease;
+        }
+        
+        h1 {
+            color: var(--text-primary);
+            margin-bottom: 30px;
+            transition: color 0.3s ease;
+        }
+        
+        label {
+            font-weight: 600;
+            color: var(--text-primary);
+            font-size: 14px;
+            transition: color 0.3s ease;
+        }
+        
+        select {
+            padding: 12px;
+            border: 2px solid var(--border-color);
+            border-radius: 5px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: border-color 0.3s, background 0.3s, color 0.3s;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+        }
+        
+        select:hover {
+            border-color: var(--bg-gradient-1);
+        }
+        
+        select:focus {
+            outline: none;
+            border-color: var(--bg-gradient-1);
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+        
+        html.dark-mode select:focus {
+            box-shadow: 0 0 0 3px rgba(26, 26, 46, 0.3);
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: var(--bg-primary);
+            border-radius: 5px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px var(--shadow);
+            transition: background 0.3s ease;
+        }
+        
+        th {
+            background: var(--bg-gradient-1);
+            color: white;
+            padding: 15px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 13px;
+            transition: background 0.3s ease;
+        }
+        
+        td {
+            padding: 12px 15px;
+            border-bottom: 1px solid var(--border-color);
+            font-size: 13px;
+            color: var(--text-primary);
+            transition: border-color 0.3s ease, color 0.3s ease;
+        }
+        
+        tr:hover {
+            background: var(--table-hover);
+            transition: background 0.3s ease;
+        }
+        
+        .empty-message {
+            color: var(--text-secondary);
+            text-align: center;
+            padding: 30px;
+            font-style: italic;
+            transition: color 0.3s ease;
+        }
+        
+        .display-section {
+            margin-top: 30px;
+            padding: 20px;
+            background: var(--bg-secondary);
+            border-radius: 8px;
+            transition: background 0.3s ease;
+        }
+        
+        .display-section h2 {
+            color: var(--text-primary);
+            font-size: 18px;
+            margin-bottom: 20px;
+            border-bottom: 2px solid var(--bg-gradient-1);
+            padding-bottom: 10px;
+            transition: color 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+    <nav>
+        <div class="navbar">
+            <div class="nav-title">🧶 Yarn Manager</div>
+            <ul class="nav-links">
+                <li><a href="/" class="{% if request.endpoint == 'index' %}active{% endif %}">Home</a></li>
+                <li><a href="/schemas" class="{% if request.endpoint == 'schemas' %}active{% endif %}">Schemas</a></li>
+                <li><a href="/projects" class="{% if request.endpoint == 'projects' %}active{% endif %}">Projects</a></li>
+                <li><a href="/yarns" class="{% if request.endpoint == 'yarns' %}active{% endif %}">Yarns</a></li>
+            </ul>
+            <div style="display: flex; gap: 20px; align-items: center;">
+                {% if g.username %}
+                    <span style="color: white; font-weight: 500;">Hey {{ g.username }}!</span>
+                    <a href="/logout" style="color: white; text-decoration: none; padding: 8px 16px; background: rgba(255, 255, 255, 0.2); border-radius: 5px; font-weight: 500; transition: background 0.3s;">Logout</a>
+                {% else %}
+                    <a href="/auth" style="color: white; text-decoration: none; padding: 8px 16px; background: rgba(255, 255, 255, 0.2); border-radius: 5px; font-weight: 500; transition: background 0.3s;">Login/Sign Up</a>
+                {% endif %}
+                <button class="theme-toggle" id="theme-toggle" title="Toggle dark mode">🌙</button>
+            </div>
+        </div>
+    </nav>
+    
+    <div class="container">
+        {% block content %}{% endblock %}
+    </div>
+    
+    <script>
+        const themeToggle = document.getElementById('theme-toggle');
+        const html = document.documentElement;
+        
+        // Initialize theme based on user preference or localStorage
+        function initializeTheme() {
+            const isLoggedIn = {{ 'true' if g.user_id else 'false' }};
+            const userDarkMode = {{ g.dark_mode }};
+            const storedTheme = localStorage.getItem('theme');
+            
+            if (isLoggedIn && userDarkMode === 1) {
+                html.classList.add('dark-mode');
+                themeToggle.textContent = '☀️';
+            } else if (!isLoggedIn && storedTheme === 'dark') {
+                html.classList.add('dark-mode');
+                themeToggle.textContent = '☀️';
+            }
+        }
+        
+        // Initialize on page load
+        initializeTheme();
+        
+        // Toggle theme
+        themeToggle.addEventListener('click', () => {
+            html.classList.toggle('dark-mode');
+            const isDark = html.classList.contains('dark-mode');
+            themeToggle.textContent = isDark ? '☀️' : '🌙';
+            
+            const isLoggedIn = {{ 'true' if g.user_id else 'false' }};
+            
+            if (isLoggedIn) {
+                // Update preferences in database
+                fetch('/api/user/preferences', {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ dark_mode: isDark ? 1 : 0 })
+                }).catch(error => console.error('Error updating preferences:', error));
+            } else {
+                // For non-logged-in users, just save to localStorage
+                localStorage.setItem('theme', isDark ? 'dark' : 'light');
+            }
+        });
+    </script>
+</body>
+</html>

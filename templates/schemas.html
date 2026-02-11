@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+
+{% block title %}Schemas - Yarn Database Viewer{% endblock %}
+
+{% block content %}
+    <h1>Database Schemas</h1>
+    
+    <div class="display-section">
+        <label for="schema-database" style="display: block; margin-bottom: 15px;">Select a database:</label>
+        <select id="schema-database">
+            <option value="">-- Select a database --</option>
+            {% for db in databases %}
+            <option value="{{ db }}">{{ db }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    
+    <div class="display-section">
+        <label for="schema-table" style="display: block; margin-bottom: 15px;">Select a table:</label>
+        <select id="schema-table" disabled>
+            <option value="">-- Select a table --</option>
+        </select>
+    </div>
+    
+    <div id="schema-display" class="display-section" style="display: none;">
+        <h2>Schema for <span id="schema-table-name"></span></h2>
+        <table id="schema-table">
+            <thead>
+                <tr>
+                    <th>Column Name</th>
+                    <th>Type</th>
+                    <th>Not Null</th>
+                    <th>Primary Key</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    
+    <script>
+        const dbSelect = document.getElementById('schema-database');
+        const tableSelect = document.getElementById('schema-table');
+        
+        dbSelect.addEventListener('change', async (e) => {
+            const db = e.target.value;
+            tableSelect.innerHTML = '<option value="">-- Select a table --</option>';
+            tableSelect.disabled = true;
+            document.getElementById('schema-display').style.display = 'none';
+            
+            if (!db) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/tables/${db}`);
+                const tables = await response.json();
+                
+                tables.forEach(table => {
+                    const option = document.createElement('option');
+                    option.value = table;
+                    option.textContent = table;
+                    tableSelect.appendChild(option);
+                });
+                
+                tableSelect.disabled = false;
+            } catch (error) {
+                console.error('Error fetching tables:', error);
+            }
+        });
+        
+        tableSelect.addEventListener('change', async (e) => {
+            const db = dbSelect.value;
+            const table = e.target.value;
+            
+            if (!db || !table) {
+                document.getElementById('schema-display').style.display = 'none';
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/schema/${db}/${table}`);
+                const schema = await response.json();
+                
+                const tbody = document.querySelector('#schema-table tbody');
+                tbody.innerHTML = schema.map(col => `
+                    <tr>
+                        <td>${col.name}</td>
+                        <td>${col.type}</td>
+                        <td>${col.notnull ? 'Yes' : 'No'}</td>
+                        <td>${col.pk ? 'Yes' : 'No'}</td>
+                    </tr>
+                `).join('');
+                
+                document.getElementById('schema-table-name').textContent = table;
+                document.getElementById('schema-display').style.display = 'block';
+            } catch (error) {
+                console.error('Error fetching schema:', error);
+            }
+        });
+    </script>
+{% endblock %}

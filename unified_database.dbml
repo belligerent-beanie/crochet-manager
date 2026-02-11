@@ -1,0 +1,78 @@
+# Unified Yarn Manager Database Schema
+
+Table user_credentials {
+  user_id INTEGER [primary key, increment]
+  username TEXT [not null, unique]
+  password TEXT [not null]
+}
+
+Table user_preferences {
+  user_id INTEGER [primary key]
+  dark_mode INTEGER [not null, default: 0]
+}
+
+Table yarns {
+  id INTEGER [primary key, increment]
+  color TEXT
+  weight_class TEXT
+  fiber_content TEXT
+  yardage_per_skein REAL
+  created_at TIMESTAMP [default: 'CURRENT_TIMESTAMP']
+  created_by INTEGER
+}
+
+Table inventory {
+  user_id INTEGER [not null]
+  yarn_id INTEGER [not null]
+  dye_lot TEXT [default: 'unknown']
+  display_name TEXT [not null]
+  quantity REAL [not null]
+  quantity_unit TEXT [not null]
+  cost_per_unit REAL
+  purchase_date TEXT
+  notes TEXT
+  last_updated TIMESTAMP [default: 'CURRENT_TIMESTAMP']
+}
+
+Table projects {
+  user_id INTEGER [not null]
+  project_id INTEGER [not null, increment]
+  name TEXT [not null]
+  description TEXT
+  status TEXT [default: 'Sketching/Designing']
+  image BLOB
+  created_at TIMESTAMP [default: 'CURRENT_TIMESTAMP']
+  completed_at TIMESTAMP
+}
+
+Table project_yarns {
+  user_id INTEGER [not null]
+  project_id INTEGER [not null]
+  yarn_id INTEGER [not null]
+  quantity_needed REAL
+  quantity_used REAL [default: 0]
+}
+
+Table supplies_to_order {
+  user_id INTEGER [not null]
+  project_id INTEGER
+  item_name TEXT [not null]
+  description TEXT
+  quantity INTEGER
+  estimated_cost REAL
+  ordered INTEGER [not null, default: 0]
+  order_date TEXT
+  received_date TEXT
+  notes TEXT
+}
+
+Ref: user_preferences.user_id > user_credentials.user_id
+Ref: yarns.created_by > user_credentials.user_id
+Ref: inventory.user_id > user_credentials.user_id
+Ref: inventory.yarn_id > yarns.id
+Ref: projects.user_id > user_credentials.user_id
+Ref: project_yarns.user_id > user_credentials.user_id
+Ref: project_yarns.project_id > projects.project_id
+Ref: project_yarns.yarn_id > yarns.id
+Ref: supplies_to_order.user_id > user_credentials.user_id
+Ref: supplies_to_order.project_id > projects.project_id

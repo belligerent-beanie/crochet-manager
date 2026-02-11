@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yarn Database Viewer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        :root {
+            --bg-gradient-1: #667eea;
+            --bg-gradient-2: #764ba2;
+            --bg-primary: white;
+            --bg-secondary: #f8f9fa;
+            --text-primary: #333;
+            --text-secondary: #999;
+            --border-color: #ddd;
+            --table-hover: #f5f5f5;
+            --shadow: rgba(0, 0, 0, 0.2);
+        }
+        
+        html.dark-mode {
+            --bg-gradient-1: #1a1a2e;
+            --bg-gradient-2: #16213e;
+            --bg-primary: #0f3460;
+            --bg-secondary: #1a1a2e;
+            --text-primary: #e0e0e0;
+            --text-secondary: #999;
+            --border-color: #333;
+            --table-hover: #16213e;
+            --shadow: rgba(0, 0, 0, 0.5);
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, var(--bg-gradient-1) 0%, var(--bg-gradient-2) 100%);
+            min-height: 100vh;
+            padding: 20px;
+            transition: background 0.3s ease;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: var(--bg-primary);
+            border-radius: 10px;
+            box-shadow: 0 10px 40px var(--shadow);
+            padding: 40px;
+            position: relative;
+            transition: background 0.3s ease, color 0.3s ease;
+            color: var(--text-primary);
+        }
+        
+        .theme-toggle {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: none;
+            border: none;
+            cursor: pointer;
+            font-size: 24px;
+            transition: transform 0.3s ease;
+        }
+        
+        .theme-toggle:hover {
+            transform: scale(1.2);
+        }
+        
+        h1 {
+            color: var(--text-primary);
+            margin-bottom: 30px;
+            text-align: center;
+            transition: color 0.3s ease;
+        }
+        
+        .controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-bottom: 40px;
+        }
+        
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        
+        label {
+            font-weight: 600;
+            color: var(--text-primary);
+            font-size: 14px;
+            transition: color 0.3s ease;
+        }
+        
+        select {
+            padding: 12px;
+            border: 2px solid var(--border-color);
+            border-radius: 5px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: border-color 0.3s, background 0.3s, color 0.3s;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+        }
+        
+        select:hover {
+            border-color: var(--bg-gradient-1);
+        }
+        
+        select:focus {
+            outline: none;
+            border-color: var(--bg-gradient-1);
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+        
+        html.dark-mode select:focus {
+            box-shadow: 0 0 0 3px rgba(26, 26, 46, 0.3);
+        }
+        
+        .display-section {
+            margin-top: 40px;
+            padding: 20px;
+            background: var(--bg-secondary);
+            border-radius: 8px;
+            transition: background 0.3s ease;
+        }
+        
+        .display-section h2 {
+            color: var(--text-primary);
+            font-size: 18px;
+            margin-bottom: 20px;
+            border-bottom: 2px solid var(--bg-gradient-1);
+            padding-bottom: 10px;
+            transition: color 0.3s ease;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: var(--bg-primary);
+            border-radius: 5px;
+            overflow: hidden;
+            box-shadow: 0 2px 8px var(--shadow);
+            transition: background 0.3s ease;
+        }
+        
+        th {
+            background: var(--bg-gradient-1);
+            color: white;
+            padding: 15px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 13px;
+            transition: background 0.3s ease;
+        }
+        
+        td {
+            padding: 12px 15px;
+            border-bottom: 1px solid var(--border-color);
+            font-size: 13px;
+            color: var(--text-primary);
+            transition: border-color 0.3s ease, color 0.3s ease;
+        }
+        
+        tr:hover {
+            background: var(--table-hover);
+            transition: background 0.3s ease;
+        }
+        
+        .empty-message {
+            color: var(--text-secondary);
+            text-align: center;
+            padding: 30px;
+            font-style: italic;
+            transition: color 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <button class="theme-toggle" id="theme-toggle" title="Toggle dark mode">🌙</button>
+        
+        <h1>🧶 Yarn Database Viewer</h1>
+        
+        <div class="controls">
+            <div class="control-group">
+                <label for="schema-table">View Table Schema:</label>
+                <select id="schema-table">
+                    <option value="">-- Select a table --</option>
+                    {% for table in tables %}
+                    <option value="{{ table }}">{{ table }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            
+            <div class="control-group">
+                <label for="data-table">View Table Contents:</label>
+                <select id="data-table">
+                    <option value="">-- Select a table --</option>
+                    {% for table in tables %}
+                    <option value="{{ table }}">{{ table }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        
+        <div id="schema-display" class="display-section" style="display: none;">
+            <h2>Schema for <span id="schema-table-name"></span></h2>
+            <table id="schema-table">
+                <thead>
+                    <tr>
+                        <th>Column Name</th>
+                        <th>Type</th>
+                        <th>Not Null</th>
+                        <th>Primary Key</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        
+        <div id="data-display" class="display-section" style="display: none;">
+            <h2>Contents of <span id="data-table-name"></span></h2>
+            <div id="data-table-container"></div>
+        </div>
+        
+        {% block content %}
+        <h1>Welcome to Yarn Manager</h1>
+        <p style="font-size: 16px; line-height: 1.6; color: var(--text-secondary);">
+            Manage your yarn collection and projects with ease. Use the navigation menu above to:
+        </p>
+        <ul style="font-size: 16px; line-height: 1.8; margin-left: 20px; color: var(--text-secondary); margin-top: 20px;">
+            <li><strong>Schemas</strong> - View the database structure for any table</li>
+            <li><strong>Projects</strong> - Browse all your yarn projects</li>
+            <li><strong>Yarns</strong> - View your yarn inventory</li>
+        </ul>
+        {% endblock %}
+    </div>
+    
+    <script>
+        const themeToggle = document.getElementById('theme-toggle');
+        const html = document.documentElement;
+        
+        // Load theme preference from localStorage
+        if (localStorage.getItem('theme') === 'dark') {
+            html.classList.add('dark-mode');
+            themeToggle.textContent = '☀️';
+        }
+        
+        // Toggle theme
+        themeToggle.addEventListener('click', () => {
+            html.classList.toggle('dark-mode');
+            const isDark = html.classList.contains('dark-mode');
+            themeToggle.textContent = isDark ? '☀️' : '🌙';
+            localStorage.setItem('theme', isDark ? 'dark' : 'light');
+        });
+        
+        const schemaSelect = document.getElementById('schema-table');
+        const dataSelect = document.getElementById('data-table');
+        
+        schemaSelect.addEventListener('change', async (e) => {
+            const table = e.target.value;
+            if (!table) {
+                document.getElementById('schema-display').style.display = 'none';
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/schema/${table}`);
+                const schema = await response.json();
+                
+                const tbody = document.querySelector('#schema-table tbody');
+                tbody.innerHTML = schema.map(col => `
+                    <tr>
+                        <td>${col.name}</td>
+                        <td>${col.type}</td>
+                        <td>${col.notnull ? 'Yes' : 'No'}</td>
+                        <td>${col.pk ? 'Yes' : 'No'}</td>
+                    </tr>
+                `).join('');
+                
+                document.getElementById('schema-table-name').textContent = table;
+                document.getElementById('schema-display').style.display = 'block';
+            } catch (error) {
+                console.error('Error fetching schema:', error);
+            }
+        });
+        
+        dataSelect.addEventListener('change', async (e) => {
+            const table = e.target.value;
+            if (!table) {
+                document.getElementById('data-display').style.display = 'none';
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/data/${table}`);
+                const data = await response.json();
+                
+                if (data.length === 0) {
+                    document.getElementById('data-table-container').innerHTML = '<div class="empty-message">No data in this table</div>';
+                } else {
+                    const columns = Object.keys(data[0]);
+                    const html = `
+                        <table>
+                            <thead>
+                                <tr>${columns.map(col => `<th>${col}</th>`).join('')}</tr>
+                            </thead>
+                            <tbody>
+                                ${data.map(row => `
+                                    <tr>${columns.map(col => `<td>${row[col] !== null ? row[col] : '-'}</td>`).join('')}</tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    `;
+                    document.getElementById('data-table-container').innerHTML = html;
+                }
+                
+                document.getElementById('data-table-name').textContent = table;
+                document.getElementById('data-display').style.display = 'block';
+            } catch (error) {
+                console.error('Error fetching data:', error);
+            }
+        });
+    </script>
+</body>
+</html>
