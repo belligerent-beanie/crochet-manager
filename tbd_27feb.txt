@@ -1,0 +1,39 @@
+Prioritized tasks (27 Feb)
+
+1. Edit/Delete for Yarns & Projects
+- What exists: create forms and DB tables (yarns, projects).
+- Next steps: add DELETE and PUT endpoints, client-side edit/delete UI, server-side validation and authorization (user_id checks).
+- Effort: small → medium
+
+2. Link Yarns to Projects (project_yarns)
+- What exists: project_yarns table and DBML.
+- Next steps: implement POST/PUT to associate yarn with project and update quantity_used, add project details UI to show linked yarns and usage.
+- Effort: small
+
+3. Inventory Management API & UI
+- What exists: inventory table and basic schema.
+- Next steps: add CRUD endpoints for inventory, UI to list/add/edit inventory (dye lot, quantity, units), tie inventory to current user.
+- Effort: medium
+
+4. Supplies to Order UI (schema present)
+- What exists: supplies_to_order table/schema ready.
+- Next steps: add endpoints for creating/updating/marking ordered/received, UI list per-project, simple filters (ordered/unordered).
+- Effort: small
+
+5. Improve Preferences Sync & Validation
+- What exists: dark mode stored, endpoints to update preferences.
+- Next steps: add server-side CHECK constraint for dark_mode (0/1) in DBML/schema, robust input validation on preference updates, surface preference errors to client.
+- Effort: small
+
+6. Project/Yarn Edit History / Last-updated tracking
+- What exists: created_at/last_updated columns in DBML for some tables.
+- Next steps: update endpoints to set last_updated timestamps on modifications, surface “last updated” in UI, optionally store simple audit rows if desired.
+- Effort: small
+
+Suggested implementation order (fastest value -> larger features):
+1) Edit/Delete for Yarns & Projects
+2) Link Yarns to Projects
+3) Inventory Management API + UI
+4) Supplies to Order UI
+5) Preference validation + DBML sync
+6) Last-updated / simple audit

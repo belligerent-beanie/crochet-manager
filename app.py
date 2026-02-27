@@ -1,8 +1,13 @@
+import os
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, g
 import sqlite3
 from pathlib import Path
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import timedelta
+from datetime import timedelta, datetime
+import re
+from urllib.parse import quote, unquote
+from unidecode import unidecode
+import base64
 
 app = Flask(__name__)
 app.secret_key = 'your-secret-key-change-this'  # Change this to a secure random key
@@ -13,7 +18,16 @@ app.config['SESSION_COOKIE_SECURE'] = False  # Set to True if using HTTPS
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
-DB_PATH = Path(__file__).parent / "unified_database.db"
+# DB path selection: support overriding with TEST_DB_PATH env var or using test DB via USE_TEST_DB
+DEFAULT_DB = Path(__file__).parent / "unified_database.db"
+TEST_DB = Path(__file__).parent / "test_unified.db"
+_db_path_env = os.environ.get('TEST_DB_PATH')
+if _db_path_env:
+    DB_PATH = Path(_db_path_env)
+elif os.environ.get('USE_TEST_DB'):
+    DB_PATH = TEST_DB
+else:
+    DB_PATH = DEFAULT_DB
 
 def get_db_connection():
     """Get database connection with foreign keys enabled."""
@@ -106,6 +120,22 @@ def get_table_schema_from_db(db_name, table_name):
         print(f"Error getting schema: {e}")
         return []
 
+def slugify(value: str) -> str:
+    # Transliterate to Latin script first
+    try:
+        value = unidecode(value)
+    except Exception:
+        pass
+    # Simple slugify: lowercase, replace spaces with hyphens, remove invalid chars
+    value = value.strip().lower()
+    value = re.sub(r"[^a-z0-9\-\s]", "", value)
+    value = re.sub(r"[\s_]+", "-", value)
+    value = re.sub(r"-+", "-", value)
+    return value
+
+def is_valid_slug(value: str) -> bool:
+    return bool(re.match(r'^[a-z0-9\-]+$', value))
+
 @app.route('/')
 def index():
     return render_template('home.html')
@@ -119,7 +149,6 @@ def schemas():
 def projects():
     if 'user_id' not in session:
         return redirect(url_for('auth'))
-    
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -127,12 +156,29 @@ def projects():
             SELECT * FROM projects WHERE user_id = ?
             ORDER BY created_at DESC
         """, (session['user_id'],))
-        data = [dict(row) for row in cursor.fetchall()]
+        rows = cursor.fetchall()
+        data = []
+        for row in rows:
+            proj = dict(row)
+            # Format timestamps to 'DD Month YY'
+            try:
+                if proj.get('created_at'):
+                    dt = datetime.strptime(proj['created_at'], '%Y-%m-%d %H:%M:%S')
+                    proj['created_at'] = dt.strftime('%d %B %y')
+            except Exception:
+                pass
+            try:
+                if proj.get('completed_at'):
+                    dt = datetime.strptime(proj['completed_at'], '%Y-%m-%d %H:%M:%S')
+                    proj['completed_at'] = dt.strftime('%d %B %y')
+            except Exception:
+                pass
+            data.append(proj)
         conn.close()
-        return render_template('projects.html', projects=data)
+        return render_template('projects.html', projects=data, username=session.get('username'))
     except Exception as e:
         print(f"Error fetching projects: {e}")
-        return render_template('projects.html', projects=[])
+        return render_template('projects.html', projects=[], username=session.get('username'))
 
 @app.route('/yarns')
 def yarns():
@@ -319,63 +365,297 @@ def create_project():
     """API endpoint to create a new project."""
     if 'user_id' not in session:
         return jsonify({'error': 'Not authenticated'}), 401
-    
+
     try:
         data = request.get_json()
+        name = data.get('name')
+        slug_input = data.get('project_slug')
+        description = data.get('description')
+        status = data.get('status', 'Sketching/Designing')
+        image_b64 = data.get('image')
+        completed_at_input = data.get('completed_at')
+
+        if not name:
+            return jsonify({'error': 'Project name is required'}), 400
+
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         # Get next project_id for this user
         cursor.execute("""
             SELECT COALESCE(MAX(project_id), 0) + 1 as next_id
             FROM projects WHERE user_id = ?
         """, (session['user_id'],))
         next_project_id = cursor.fetchone()['next_id']
-        
+
+        # Determine slug: use provided if valid, otherwise generate using transliteration
+        if slug_input:
+            if not is_valid_slug(slug_input):
+                conn.close()
+                return jsonify({'error': 'Provided project_slug is not valid. Use lowercase letters, numbers, and hyphens only.'}), 400
+            project_slug = slug_input
+            slug_is_id = 1 if project_slug.isdigit() else 0
+        else:
+            generated = slugify(name)
+            if not generated:
+                project_slug = str(next_project_id)
+                slug_is_id = 1
+            else:
+                project_slug = generated
+                slug_is_id = 0
+
+        # Ensure slug is unique per user
+        cursor.execute("SELECT 1 FROM projects WHERE user_id = ? AND project_slug = ?", (session['user_id'], project_slug))
+        if cursor.fetchone():
+            # try appending suffix
+            base = project_slug
+            suffix = 2
+            while True:
+                candidate = f"{base}-{suffix}"
+                cursor.execute("SELECT 1 FROM projects WHERE user_id = ? AND project_slug = ?", (session['user_id'], candidate))
+                if not cursor.fetchone():
+                    project_slug = candidate
+                    slug_is_id = 0 if not project_slug.isdigit() else 1
+                    break
+                suffix += 1
+
+        # Handle image BLOB if provided (base64)
+        image_blob = None
+        if image_b64:
+            try:
+                # strip header if present
+                if image_b64.startswith('data:'):
+                    image_b64 = image_b64.split(',', 1)[1]
+                image_blob = base64.b64decode(image_b64)
+            except Exception as e:
+                conn.close()
+                return jsonify({'error': 'Invalid image data'}), 400
+
+        # Parse completed_at if provided (expect YYYY-MM-DD)
+        completed_at = None
+        if completed_at_input:
+            try:
+                # Accept date or datetime strings; normalize to ISO
+                if len(completed_at_input) == 10:
+                    # date only
+                    dt = datetime.strptime(completed_at_input, '%Y-%m-%d')
+                    completed_at = dt.strftime('%Y-%m-%d %H:%M:%S')
+                else:
+                    # try parse full
+                    dt = datetime.strptime(completed_at_input, '%Y-%m-%d %H:%M:%S')
+                    completed_at = dt.strftime('%Y-%m-%d %H:%M:%S')
+            except Exception:
+                # ignore parse errors and leave None
+                completed_at = None
+
         cursor.execute("""
-            INSERT INTO projects (user_id, project_id, name, description, status)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO projects (user_id, project_id, name, project_slug, description, status, image, created_at, completed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
         """, (
             session['user_id'],
             next_project_id,
-            data.get('name'),
-            data.get('description'),
-            data.get('status', 'Sketching/Designing')
+            name,
+            project_slug,
+            description,
+            status,
+            image_blob,
+            completed_at
         ))
-        
+
+        # If schema has slug_is_id column, update it explicitly
+        try:
+            cursor.execute('UPDATE projects SET slug_is_id = ? WHERE user_id = ? AND project_id = ?', (slug_is_id, session['user_id'], next_project_id))
+        except Exception:
+            # Column may not exist in older DBs
+            pass
+
         conn.commit()
         conn.close()
-        
-        return jsonify({'success': True, 'message': 'Project created successfully'}), 201
+
+        return jsonify({'success': True, 'message': 'Project created successfully', 'project_slug': project_slug}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 400
 
-@app.route('/api/user/preferences', methods=['PUT'])
-def update_user_preferences():
-    """API endpoint to update user preferences."""
+# Update project_detail route to accept slug
+@app.route('/projects/<username>/<project_slug>')
+def project_detail(username, project_slug):
     if 'user_id' not in session:
-        return jsonify({'error': 'Not authenticated'}), 401
-    
+        return redirect(url_for('auth'))
+
+    # Ensure the requested username matches the logged-in user for now
+    if username != session.get('username'):
+        return render_template('project_detail.html', project=None, yarns=[]), 403
+
     try:
-        data = request.get_json()
-        user_id = session['user_id']
-        dark_mode = data.get('dark_mode', 0)
-        
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+        # Fetch the project for this user by slug
+        cursor.execute(
+            "SELECT * FROM projects WHERE user_id = ? AND project_slug = ?",
+            (session['user_id'], project_slug)
+        )
+        proj = cursor.fetchone()
+        if not proj:
+            conn.close()
+            return render_template('project_detail.html', project=None, yarns=[]), 404
+
+        project = dict(proj)
+
+        # Format timestamps
+        try:
+            if project.get('created_at'):
+                dt = datetime.strptime(project['created_at'], '%Y-%m-%d %H:%M:%S')
+                project['created_at'] = dt.strftime('%d %B %y')
+        except Exception:
+            pass
+        try:
+            if project.get('completed_at'):
+                dt = datetime.strptime(project['completed_at'], '%Y-%m-%d %H:%M:%S')
+                project['completed_at'] = dt.strftime('%d %B %y')
+        except Exception:
+            pass
+
+        # Fetch linked yarns (if any) via project_yarns join yarns
         cursor.execute("""
-            UPDATE user_preferences 
-            SET dark_mode = ?
-            WHERE user_id = ?
-        """, (dark_mode, user_id))
-        
+            SELECT py.yarn_id, py.quantity_needed, py.quantity_used, y.color, y.weight_class, y.fiber_content
+            FROM project_yarns py
+            LEFT JOIN yarns y ON py.yarn_id = y.id
+            WHERE py.user_id = ? AND py.project_id = ?
+        """, (session['user_id'], project['project_id']))
+        linked = [dict(row) for row in cursor.fetchall()]
+        conn.close()
+
+        return render_template('project_detail.html', project=project, yarns=linked)
+    except Exception as e:
+        print(f"Error loading project detail: {e}")
+        return render_template('project_detail.html', project=None, yarns=[]), 500
+
+@app.route('/api/projects/validate', methods=['POST'])
+def validate_project():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+
+    try:
+        data = request.get_json() or {}
+        name = data.get('name', '')
+        slug_input = data.get('project_slug')
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Get next project id for user (useful if slug would fallback to id)
+        cursor.execute("SELECT COALESCE(MAX(project_id), 0) + 1 as next_id FROM projects WHERE user_id = ?", (session['user_id'],))
+        next_project_id = cursor.fetchone()['next_id']
+
+        # Determine provisional slug using transliteration
+        if slug_input:
+            prov_slug = slug_input
+        else:
+            prov_slug = slugify(name)
+
+        # If slug is empty, fallback to numeric id
+        slug_is_id = 0
+        if not prov_slug:
+            prov_slug = str(next_project_id)
+            slug_is_id = 1
+
+        # Validate slug characters
+        slug_valid = is_valid_slug(prov_slug)
+
+        # Length check
+        max_len = 80
+        length_ok = len(prov_slug) <= max_len
+
+        # Simple PII heuristics
+        warnings = []
+        # email
+        if re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", name or ''):
+            warnings.append('Contains an email address')
+        # phone-like (groups of 7+ digits)
+        if re.search(r"\d[\d\-\s]{6,}\d", name or ''):
+            warnings.append('Contains phone-number-like digits')
+        # possible SSN
+        if re.search(r"\b\d{3}-?\d{2}-?\d{4}\b", name or ''):
+            warnings.append('Contains SSN-like digits')
+        # long digit sequences (possible credit card)
+        if re.search(r"\b\d{12,19}\b", name or ''):
+            warnings.append('Contains long digit sequence (possible card number)')
+        # short keywords
+        for kw in ['ssn', 'passport', 'bank', 'account', 'password']:
+            if kw in (name or '').lower():
+                warnings.append(f"Contains sensitive keyword: {kw}")
+
+        # Uniqueness check for this user
+        cursor.execute("SELECT 1 FROM projects WHERE user_id = ? AND project_slug = ?", (session['user_id'], prov_slug))
+        available = cursor.fetchone() is None
+
+        conn.close()
+
+        result = {
+            'suggested_slug': prov_slug,
+            'slug_is_id': slug_is_id,
+            'slug_valid': bool(slug_valid),
+            'length_ok': length_ok,
+            'available': available,
+            'warnings': warnings,
+            'max_length': max_len
+        }
+
+        return jsonify(result), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+@app.route('/api/projects/check_slug', methods=['POST'])
+def check_slug():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+    try:
+        data = request.get_json() or {}
+        slug = data.get('project_slug')
+        name = data.get('name')
+
+        if not slug and name:
+            slug = slugify(name)
+
+        if not slug:
+            return jsonify({'available': False, 'reason': 'empty'}), 200
+
+        # Normalize
+        slug = slug.strip().lower()
+        if not is_valid_slug(slug):
+            return jsonify({'available': False, 'reason': 'invalid'}), 200
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute('SELECT 1 FROM projects WHERE user_id = ? AND project_slug = ?', (session['user_id'], slug))
+        exists = cursor.fetchone() is not None
+        conn.close()
+
+        return jsonify({'available': not exists}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+@app.route('/api/projects/<project_slug>', methods=['DELETE'])
+def delete_project(project_slug):
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        # Locate project by user and slug
+        cursor.execute('SELECT project_id FROM projects WHERE user_id = ? AND project_slug = ?', (session['user_id'], project_slug))
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            return jsonify({'error': 'Project not found'}), 404
+        project_id = row['project_id']
+        # Delete related project_yarns first
+        cursor.execute('DELETE FROM project_yarns WHERE user_id = ? AND project_id = ?', (session['user_id'], project_id))
+        # Delete the project
+        cursor.execute('DELETE FROM projects WHERE user_id = ? AND project_id = ?', (session['user_id'], project_id))
         conn.commit()
         conn.close()
-        
-        session['dark_mode'] = dark_mode
-        
-        return jsonify({'success': True, 'message': 'Preferences updated'}), 200
+        return jsonify({'success': True, 'message': 'Project deleted'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 400
 

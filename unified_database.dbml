@@ -38,6 +38,8 @@ Table projects {
   user_id INTEGER [not null]
   project_id INTEGER [not null, increment]
   name TEXT [not null]
+  project_slug TEXT [not null]
+  slug_is_id INTEGER [not null, default: 0]
   description TEXT
   status TEXT [default: 'Sketching/Designing']
   image BLOB

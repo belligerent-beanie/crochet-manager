@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Yarn Database Viewer{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/project.css') }}" />
     <style>
         * {
             margin: 0;
@@ -238,6 +239,12 @@
     <div class="container">
         {% block content %}{% endblock %}
     </div>
+    
+    {% if g.username %}
+    <script>window.__USERNAME__ = "{{ g.username }}";</script>
+    {% else %}
+    <script>window.__USERNAME__ = '';</script>
+    {% endif %}
     
     <script>
         const themeToggle = document.getElementById('theme-toggle');
