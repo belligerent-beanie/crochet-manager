@@ -1,5 +1,5 @@
 import os
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, g
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, g, send_file, Response
 import sqlite3
 from pathlib import Path
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -8,6 +8,8 @@ import re
 from urllib.parse import quote, unquote
 from unidecode import unidecode
 import base64
+import csv
+from io import StringIO, BytesIO
 
 app = Flask(__name__)
 app.secret_key = 'your-secret-key-change-this'  # Change this to a secure random key
@@ -244,12 +246,20 @@ def signup():
         # Validation
         if not username or not password or not confirm_password:
             return jsonify({'error': 'All fields are required'}), 400
-        
+
         if password != confirm_password:
             return jsonify({'error': 'Passwords do not match'}), 400
-        
-        if len(password) < 6:
-            return jsonify({'error': 'Password must be at least 6 characters'}), 400
+
+        # Password strength validation
+        if len(password) < 8:
+            return jsonify({'error': 'Password must be at least 8 characters'}), 400
+
+        # Check for at least one letter and one number
+        has_letter = any(c.isalpha() for c in password)
+        has_number = any(c.isdigit() for c in password)
+
+        if not has_letter or not has_number:
+            return jsonify({'error': 'Password must contain at least one letter and one number'}), 400
         
         # Check if user already exists
         existing_user = get_user_by_username(username)
@@ -331,31 +341,78 @@ def logout():
     session.clear()
     return redirect(url_for('index'))
 
+@app.route('/api/user/preferences', methods=['PUT'])
+def update_preferences():
+    """API endpoint to update user preferences (dark mode)."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+
+    try:
+        data = request.get_json()
+        dark_mode = data.get('dark_mode', 0)
+
+        # Validate dark_mode value
+        if dark_mode not in [0, 1]:
+            return jsonify({'error': 'dark_mode must be 0 or 1'}), 400
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Update user preferences
+        cursor.execute("""
+            UPDATE user_preferences
+            SET dark_mode = ?
+            WHERE user_id = ?
+        """, (dark_mode, session['user_id']))
+
+        conn.commit()
+        conn.close()
+
+        # Update session
+        session['dark_mode'] = dark_mode
+
+        return jsonify({
+            'success': True,
+            'message': 'Preferences updated successfully',
+            'dark_mode': dark_mode
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
 @app.route('/api/yarns', methods=['POST'])
 def create_yarn():
     """API endpoint to create a new yarn."""
     if 'user_id' not in session:
         return jsonify({'error': 'Not authenticated'}), 401
-    
+
     try:
         data = request.get_json()
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
+        # Insert yarn with all available fields
         cursor.execute("""
-            INSERT INTO yarns (color, weight_class, fiber_content, yardage_per_skein, created_by)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO yarns (
+                brand, yarn_name, color, weight_class, fiber_content,
+                yardage_per_skein, dye_lot, quantity, unit, created_by
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
+            data.get('brand'),
+            data.get('name'),  # Frontend sends 'name', we store as 'yarn_name'
             data.get('color'),
-            data.get('weight_class'),
-            data.get('fiber_content'),
+            data.get('weight') or data.get('weight_class'),  # Support both field names
+            data.get('fiber') or data.get('fiber_content'),  # Support both field names
             data.get('yardage_per_skein'),
+            data.get('dye_lot'),
+            data.get('quantity'),
+            data.get('unit'),
             session['user_id']
         ))
-        
+
         conn.commit()
         conn.close()
-        
+
         return jsonify({'success': True, 'message': 'Yarn created successfully'}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 400
@@ -656,6 +713,339 @@ def delete_project(project_slug):
         conn.commit()
         conn.close()
         return jsonify({'success': True, 'message': 'Project deleted'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+@app.route('/api/yarns/template/download')
+def download_yarns_template():
+    """Download a CSV template for bulk yarn upload."""
+    # Create CSV template with headers and example row
+    output = StringIO()
+    writer = csv.writer(output)
+
+    # Headers
+    writer.writerow([
+        'brand', 'name', 'color', 'weight', 'fiber',
+        'yardage_per_skein', 'dye_lot', 'quantity', 'unit'
+    ])
+
+    # Example row
+    writer.writerow([
+        'Lion Brand', 'Wool-Ease', 'Navy Blue', 'worsted', '80% Acrylic 20% Wool',
+        '197', 'A12345', '3', 'skeins'
+    ])
+
+    # Add helpful comment rows (will be ignored on import)
+    writer.writerow([])
+    writer.writerow(['# INSTRUCTIONS:'])
+    writer.writerow(['# 1. Fill in your yarn data below the example row'])
+    writer.writerow(['# 2. Delete the example row and instruction rows'])
+    writer.writerow(['# 3. Save the file'])
+    writer.writerow(['# 4. Upload using the "Import from CSV" button'])
+    writer.writerow([])
+    writer.writerow(['# FIELD DESCRIPTIONS:'])
+    writer.writerow(['# brand: Manufacturer name (e.g., Lion Brand, Red Heart)'])
+    writer.writerow(['# name: Yarn product name (e.g., Wool-Ease, Super Saver)'])
+    writer.writerow(['# color: Color name or code'])
+    writer.writerow(['# weight: Yarn weight (lace, fingering, sport, dk, worsted, bulky, super bulky)'])
+    writer.writerow(['# fiber: Fiber content (e.g., 100% Wool, 80% Acrylic 20% Wool)'])
+    writer.writerow(['# yardage_per_skein: Yards/meters per skein/ball'])
+    writer.writerow(['# dye_lot: Dye lot number for color matching'])
+    writer.writerow(['# quantity: How many skeins/balls you have'])
+    writer.writerow(['# unit: Units (skeins, balls, grams, ounces)'])
+
+    # Convert to bytes for download
+    output.seek(0)
+
+    return Response(
+        output.getvalue(),
+        mimetype='text/csv',
+        headers={
+            'Content-Disposition': 'attachment; filename=yarns_template.csv'
+        }
+    )
+
+@app.route('/api/yarns/import', methods=['POST'])
+def import_yarns_csv():
+    """Import yarns from uploaded CSV file."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file uploaded'}), 400
+
+    file = request.files['file']
+
+    if file.filename == '':
+        return jsonify({'error': 'No file selected'}), 400
+
+    if not file.filename.endswith('.csv'):
+        return jsonify({'error': 'File must be a CSV'}), 400
+
+    try:
+        # Read CSV file
+        stream = StringIO(file.stream.read().decode('utf-8'))
+        reader = csv.DictReader(stream)
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        imported_count = 0
+        errors = []
+
+        for row_num, row in enumerate(reader, start=2):  # Start at 2 (header is row 1)
+            # Skip comment rows
+            if row.get('brand', '').startswith('#'):
+                continue
+
+            # Skip empty rows
+            if not any(row.values()):
+                continue
+
+            try:
+                cursor.execute("""
+                    INSERT INTO yarns (
+                        brand, yarn_name, color, weight_class, fiber_content,
+                        yardage_per_skein, dye_lot, quantity, unit, created_by
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    row.get('brand', '').strip(),
+                    row.get('name', '').strip(),
+                    row.get('color', '').strip(),
+                    row.get('weight', '').strip(),
+                    row.get('fiber', '').strip(),
+                    float(row.get('yardage_per_skein', 0)) if row.get('yardage_per_skein') else None,
+                    row.get('dye_lot', '').strip(),
+                    float(row.get('quantity', 0)) if row.get('quantity') else None,
+                    row.get('unit', '').strip(),
+                    session['user_id']
+                ))
+                imported_count += 1
+            except Exception as e:
+                errors.append(f"Row {row_num}: {str(e)}")
+
+        conn.commit()
+        conn.close()
+
+        if errors:
+            return jsonify({
+                'success': True,
+                'imported': imported_count,
+                'errors': errors,
+                'message': f'Imported {imported_count} yarns with {len(errors)} errors'
+            }), 200
+        else:
+            return jsonify({
+                'success': True,
+                'imported': imported_count,
+                'message': f'Successfully imported {imported_count} yarns'
+            }), 201
+
+    except Exception as e:
+        return jsonify({'error': f'Failed to process CSV: {str(e)}'}), 400
+
+@app.route('/api/yarns/export')
+def export_yarns_csv():
+    """Export user's yarns to CSV file."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT brand, yarn_name, color, weight_class, fiber_content,
+                   yardage_per_skein, dye_lot, quantity, unit, created_at
+            FROM yarns
+            WHERE created_by = ?
+            ORDER BY created_at DESC
+        """, (session['user_id'],))
+
+        yarns = cursor.fetchall()
+        conn.close()
+
+        # Create CSV
+        output = StringIO()
+        writer = csv.writer(output)
+
+        # Headers
+        writer.writerow([
+            'brand', 'name', 'color', 'weight', 'fiber',
+            'yardage_per_skein', 'dye_lot', 'quantity', 'unit', 'created_at'
+        ])
+
+        # Data rows
+        for yarn in yarns:
+            writer.writerow(yarn)
+
+        output.seek(0)
+
+        return Response(
+            output.getvalue(),
+            mimetype='text/csv',
+            headers={
+                'Content-Disposition': f'attachment; filename=my_yarns_{datetime.now().strftime("%Y%m%d")}.csv'
+            }
+        )
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+@app.route('/api/projects/template/download')
+def download_projects_template():
+    """Download a CSV template for bulk project upload."""
+    output = StringIO()
+    writer = csv.writer(output)
+
+    # Headers
+    writer.writerow(['name', 'description', 'status'])
+
+    # Example row
+    writer.writerow([
+        'Winter Scarf', 'A warm chunky scarf for cold days', 'planning'
+    ])
+
+    # Instructions
+    writer.writerow([])
+    writer.writerow(['# INSTRUCTIONS:'])
+    writer.writerow(['# 1. Fill in your project data below'])
+    writer.writerow(['# 2. Delete the example row and instruction rows'])
+    writer.writerow(['# 3. Save the file'])
+    writer.writerow(['# 4. Upload using the "Import from CSV" button'])
+    writer.writerow([])
+    writer.writerow(['# VALID STATUS VALUES:'])
+    writer.writerow(['# planning, in-progress, completed, on-hold'])
+
+    output.seek(0)
+
+    return Response(
+        output.getvalue(),
+        mimetype='text/csv',
+        headers={
+            'Content-Disposition': 'attachment; filename=projects_template.csv'
+        }
+    )
+
+@app.route('/api/projects/import', methods=['POST'])
+def import_projects_csv():
+    """Import projects from uploaded CSV file."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file uploaded'}), 400
+
+    file = request.files['file']
+
+    if file.filename == '' or not file.filename.endswith('.csv'):
+        return jsonify({'error': 'Invalid CSV file'}), 400
+
+    try:
+        stream = StringIO(file.stream.read().decode('utf-8'))
+        reader = csv.DictReader(stream)
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        imported_count = 0
+        errors = []
+
+        for row_num, row in enumerate(reader, start=2):
+            if row.get('name', '').startswith('#') or not any(row.values()):
+                continue
+
+            try:
+                name = row.get('name', '').strip()
+                if not name:
+                    errors.append(f"Row {row_num}: Project name is required")
+                    continue
+
+                # Generate slug
+                slug = re.sub(r'[^a-z0-9]+', '-', unidecode(name.lower())).strip('-')
+
+                # Get next project_id for this user
+                cursor.execute("""
+                    SELECT COALESCE(MAX(project_id), 0) + 1
+                    FROM projects
+                    WHERE user_id = ?
+                """, (session['user_id'],))
+                project_id = cursor.fetchone()[0]
+
+                cursor.execute("""
+                    INSERT INTO projects (user_id, project_id, name, description, status, project_slug)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (
+                    session['user_id'],
+                    project_id,
+                    name,
+                    row.get('description', '').strip(),
+                    row.get('status', 'planning').strip(),
+                    slug
+                ))
+                imported_count += 1
+            except Exception as e:
+                errors.append(f"Row {row_num}: {str(e)}")
+
+        conn.commit()
+        conn.close()
+
+        if errors:
+            return jsonify({
+                'success': True,
+                'imported': imported_count,
+                'errors': errors,
+                'message': f'Imported {imported_count} projects with {len(errors)} errors'
+            }), 200
+        else:
+            return jsonify({
+                'success': True,
+                'imported': imported_count,
+                'message': f'Successfully imported {imported_count} projects'
+            }), 201
+
+    except Exception as e:
+        return jsonify({'error': f'Failed to process CSV: {str(e)}'}), 400
+
+@app.route('/api/projects/export')
+def export_projects_csv():
+    """Export user's projects to CSV file."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'Not authenticated'}), 401
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT name, description, status, created_at
+            FROM projects
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+        """, (session['user_id'],))
+
+        projects = cursor.fetchall()
+        conn.close()
+
+        output = StringIO()
+        writer = csv.writer(output)
+
+        writer.writerow(['name', 'description', 'status', 'created_at'])
+
+        for project in projects:
+            writer.writerow(project)
+
+        output.seek(0)
+
+        return Response(
+            output.getvalue(),
+            mimetype='text/csv',
+            headers={
+                'Content-Disposition': f'attachment; filename=my_projects_{datetime.now().strftime("%Y%m%d")}.csv'
+            }
+        )
+
     except Exception as e:
         return jsonify({'error': str(e)}), 400
 
