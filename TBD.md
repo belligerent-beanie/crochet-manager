@@ -1,5 +1,16 @@
 # TBD - Future Features & Enhancements
 
+## Current Status (2026-08-02)
+
+**Version is stable and ready for use.** Next priority: **set up hosting so Madhu can access it remotely** (currently requires ngrok tunnel or local network).
+
+Options to explore:
+- Deploy to a VPS (DigitalOcean, Linode, etc.)
+- Use PythonAnywhere or Render (free tier)
+- Self-host on a Raspberry Pi or always-on machine
+
+---
+
 ## Planned Features
 
 ### 1. User Authentication & Management
